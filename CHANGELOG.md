@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.19.2] - 2026-12-11
+
+### 🐛 Bug Fixes
+
+- *(layer)* Drop content lock before scheduling: `set_draw_content` no longer holds the layer's content lock while it flags the node in the scene arena, which deadlocked the render thread against a worker replacing a layer's content (#38)
+
 ## [1.19.1] - 2026-11-16
 
 ### 🐛 Bug Fixes
