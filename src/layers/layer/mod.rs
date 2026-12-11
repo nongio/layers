@@ -382,10 +382,14 @@ impl Layer {
         self.engine.get_node_layout_style(self.layout_id)
     }
 
+    /// Sets the closure that draws this layer's content and schedules a repaint.
+    ///
+    /// The model's draw-content lock is released before the engine is told:
+    /// the render thread reads it while holding the scene arena, so scheduling
+    /// the change under it inverts the lock order and deadlocks.
     pub fn set_draw_content<F: Into<ContentDrawFunction>>(&self, content_handler: F) {
-        let mut model_content = self.model.draw_content.write().unwrap();
         let draw: ContentDrawFunction = content_handler.into();
-        *model_content = Some(draw.into());
+        *self.model.draw_content.write().unwrap() = Some(draw.into());
 
         let attribute_id = self.model.blend_mode.id;
         self.engine
@@ -396,15 +400,13 @@ impl Layer {
         &self,
         content_handler: F,
     ) {
-        let mut model_content = self.model.draw_content.write().unwrap();
-        *model_content = Some(content_handler.into());
+        *self.model.draw_content.write().unwrap() = Some(content_handler.into());
 
         self.engine
             .set_node_flags(self.id, RenderableFlags::NEEDS_PAINT);
     }
     pub fn remove_draw_content(&self) {
-        let mut model_content = self.model.draw_content.write().unwrap();
-        *model_content = None;
+        *self.model.draw_content.write().unwrap() = None;
         self.engine
             .set_node_flags(self.id, RenderableFlags::NEEDS_PAINT);
     }

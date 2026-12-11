@@ -602,4 +602,44 @@ mod tests {
             skia_safe::Rect::from_xywh(55.0, 5.0, 0.0, 0.0)
         );
     }
+
+    #[test]
+    // Replacing a layer's content on a worker, while the render thread holds
+    // the scene arena and reads that content, must not deadlock.
+    fn set_draw_content_releases_content_lock_before_touching_the_arena() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let engine = Engine::create(100.0, 100.0);
+        let layer = engine.new_layer();
+        let _ = engine.add_layer(&layer);
+        engine.update(0.016);
+
+        let draw = |_c: &skia_safe::Canvas, _w: f32, _h: f32| skia_safe::Rect::default();
+        // Leaves a pending change, so the worker's call below cancels it and
+        // flags the node, which needs the arena.
+        layer.set_draw_content(draw);
+
+        let (done_tx, done_rx) = mpsc::channel();
+        let render_engine = engine.clone();
+        let render_layer = layer.clone();
+        let render = std::thread::spawn(move || {
+            let worker = render_engine.scene.with_arena_mut(|_arena| {
+                let worker_layer = render_layer.clone();
+                let worker = std::thread::spawn(move || worker_layer.set_draw_content(draw));
+                // Let the worker reach the arena and block on it.
+                std::thread::sleep(Duration::from_millis(100));
+                let _ = render_layer.model.draw_content.read().unwrap().is_some();
+                Some(worker)
+            });
+            worker.expect("arena closure ran").join().unwrap();
+            done_tx.send(()).unwrap();
+        });
+
+        assert!(
+            done_rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "render thread and set_draw_content deadlocked"
+        );
+        render.join().unwrap();
+    }
 }
