@@ -206,13 +206,15 @@ fn build_backdrop_filter_with_input(
     }
 }
 
-/// Saturation and contrast of the vibrancy tone map. Mild by design: the
-/// point is to keep a frosted surface distinguishable from what is behind it
-/// — a plain Gaussian blur of a flat white background is still flat white, and
-/// a translucent material over it composites back to white — without the
-/// backdrop reading as a filtered photograph.
+/// Saturation and gain of the vibrancy tone map. Mild by design: the point is
+/// to keep a frosted surface distinguishable from what is behind it without
+/// the backdrop reading as a filtered photograph. A plain Gaussian blur of a
+/// flat white background is still flat white, and a translucent material over
+/// it composites back to white; saturation leaves white alone, so the gain
+/// below 1 is what turns a white backdrop light grey. Dark backdrops scale
+/// towards black and barely move.
 const VIBRANCY_SATURATION: f32 = 1.10;
-const VIBRANCY_CONTRAST: f32 = 1.06;
+const VIBRANCY_GAIN: f32 = 0.92;
 
 thread_local! {
     static VIBRANCY_FILTER_CACHE: std::cell::RefCell<Option<skia_safe::ColorFilter>> =
@@ -236,11 +238,11 @@ pub fn vibrancy_color_filter() -> skia_safe::ColorFilter {
     })
 }
 
-/// The luma-preserving saturation matrix scaled by the contrast gain, as a
+/// The luma-preserving saturation matrix scaled by the gain, as a
 /// colour matrix. Rec. 709 coefficients.
 fn vibrancy_matrix() -> skia_safe::ColorMatrix {
     let sat = VIBRANCY_SATURATION;
-    let con = VIBRANCY_CONTRAST;
+    let con = VIBRANCY_GAIN;
     let (lr, lg, lb) = (0.213_f32, 0.715_f32, 0.072_f32);
     #[rustfmt::skip]
     let matrix = skia_safe::ColorMatrix::new(
