@@ -214,7 +214,7 @@ fn build_backdrop_filter_with_input(
 /// below 1 is what turns a white backdrop light grey. Dark backdrops scale
 /// towards black and barely move.
 const VIBRANCY_SATURATION: f32 = 1.10;
-const VIBRANCY_GAIN: f32 = 0.92;
+const VIBRANCY_GAIN: f32 = 0.90;
 
 thread_local! {
     static VIBRANCY_FILTER_CACHE: std::cell::RefCell<Option<skia_safe::ColorFilter>> =
