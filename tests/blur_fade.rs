@@ -153,6 +153,16 @@ fn expected(opacity: f32) -> f32 {
     LOWER as f32 + opacity * (full - LOWER as f32)
 }
 
+/// [`expected`] for the direct path, whose backdrop filter scales the blurred
+/// grey by the vibrancy gain (`VIBRANCY_GAIN` in `src/drawing/scene.rs`)
+/// before the panel's material goes over it.
+fn expected_direct(opacity: f32) -> f32 {
+    const VIBRANCY_GAIN: f32 = 0.90;
+    let ma = MAT_A as f32 / 255.0;
+    let full = ma * 255.0 + (1.0 - ma) * LOWER as f32 * VIBRANCY_GAIN;
+    LOWER as f32 + opacity * (full - LOWER as f32)
+}
+
 #[test]
 fn blur_fade_is_energy_preserving() {
     for &o in &[0.25f32, 0.5, 0.75, 1.0] {
@@ -164,11 +174,12 @@ fn blur_fade_is_energy_preserving() {
             (plane[0] as f32 - want).abs() <= 6.0,
             "plane path at opacity {o}: got {plane:?}, expected ~{want:.1}"
         );
-        // The direct path runs the real backdrop filter, whose vibrancy tone map
-        // lifts contrast a little, so only the "never dips dark" half is asserted.
+        // The direct path runs the real backdrop filter, so it fades towards
+        // the graded panel; only the "never dips dark" half is asserted.
+        let want_direct = expected_direct(o);
         assert!(
-            direct[0] as f32 >= want - 6.0,
-            "direct path at opacity {o}: got {direct:?}, darker than the ~{want:.1} linear fade"
+            direct[0] as f32 >= want_direct - 6.0,
+            "direct path at opacity {o}: got {direct:?}, darker than the ~{want_direct:.1} linear fade"
         );
     }
 }
