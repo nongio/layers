@@ -634,7 +634,7 @@ pub(crate) fn cleanup_nodes(engine: &Engine) -> skia_safe::Rect {
         // longer exists. Same walk a descendant *change* already does, run
         // here for a descendant *removal*, and while the ancestor chain is
         // still intact (scene_remove_layer below detaches it).
-        engine.mark_image_cached_ancestors_for_repaint(id);
+        engine.mark_ancestors(id, true);
         engine.scene_remove_layer(&NodeRef(id));
     }
     damage

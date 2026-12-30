@@ -29,7 +29,7 @@ The per-node rectangles returned by `update_node_single` are merged into `Engine
 Damage tracking works alongside two caching layers:
 
 - **Picture cache** (`SceneNodeRenderable::draw_cache`): Stores Skia `Picture`s produced by `do_repaint`. As long as the cache is valid, `update_node_single` skips repainting and produces empty content damage.
-- **Image cache** (`SceneNode::is_image_cached` + `render_node_tree`): Allows entire subtrees to render once into an off-screen surface. Damage logic still relies on logical bounds to decide when the cached surface must be refreshed.
+- **Image cache** (`SceneNode::is_image_cached` + `render_node_tree`): Allows entire subtrees to render once into an off-screen surface. The surface holds the subtree in its own space, so it is refreshed when something inside changes (`NodeUpdateResult::changed_in_parent`) and kept when the subtree is only carried along by a moving ancestor — or moves itself. The same holds for a mirror of the subtree (see [Layer Followers](layer-followers.md)). The move still damages the screen.
 
 ## Testing & debugging
 

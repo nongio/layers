@@ -112,7 +112,7 @@ impl Layer {
             }
             if !hidden {
                 // A mirror in a hidden subtree is not told when its leader
-                // changes (see `mark_image_cached_ancestors_for_repaint`), so
+                // changes (see `mark_ancestors`), so
                 // what it recorded may be stale by now — a window that got
                 // its first buffer after its exposé preview was recorded
                 // shows up as a bare titlebar. Repaint the mirrors once on

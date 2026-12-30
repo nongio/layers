@@ -11,6 +11,11 @@ pub(crate) struct NodeUpdateResult {
     pub damage: skia::Rect,
     /// Whether this node's transform/opacity change should force children to recompute.
     pub propagate_to_children: bool,
+    /// Whether the node changed within its parent, so that a picture of an
+    /// ancestor (an image cache, a mirror) is out of date. False for a node
+    /// that an ancestor only carried along: it damages the screen, but the
+    /// picture holds it in the same place.
+    pub changed_in_parent: bool,
 }
 
 fn subtree_has_visible_drawables(arena: &Arena<SceneNode>, node_id: NodeId) -> bool {
@@ -28,6 +33,16 @@ fn subtree_has_visible_drawables(arena: &Arena<SceneNode>, node_id: NodeId) -> b
         }
     }
     false
+}
+
+/// Where a layer sits within its parent, and how far its subtree reaches.
+fn placement_in_parent(layer: &RenderLayer) -> (skia::M44, skia::Rect, skia::Rect, bool) {
+    (
+        layer.local_transform.clone(),
+        layer.bounds,
+        layer.bounds_with_children,
+        layer.visible,
+    )
 }
 
 // This function updates a single node's RenderLayer, repaints if needed, and calculates damage.
@@ -58,6 +73,7 @@ pub(crate) fn update_node_single(
             return NodeUpdateResult {
                 damage: skia::Rect::default(),
                 propagate_to_children: false,
+                changed_in_parent: false,
             };
         }
     }
@@ -66,6 +82,7 @@ pub(crate) fn update_node_single(
         return NodeUpdateResult {
             damage: skia::Rect::default(),
             propagate_to_children: false,
+            changed_in_parent: false,
         };
     };
     let node_layout = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -83,6 +100,7 @@ pub(crate) fn update_node_single(
             return NodeUpdateResult {
                 damage: skia::Rect::default(),
                 propagate_to_children: false,
+                changed_in_parent: false,
             };
         }
     };
@@ -100,6 +118,7 @@ pub(crate) fn update_node_single(
         // this lets us detect hidden-state changes separately from drawable-content changes.
         prev_render_layer_visible,
         prev_global_bounds_shadow,
+        prev_local,
     ) = engine.scene.with_arena(|arena| {
         if let Some(node) = arena.get(node_id) {
             let scene_node = node.get();
@@ -115,6 +134,7 @@ pub(crate) fn update_node_single(
                 scene_node.render_layer.is_layout_only_passthrough(),
                 scene_node.render_layer.visible,
                 scene_node.render_layer.global_bounds_with_shadow(),
+                Some(placement_in_parent(&scene_node.render_layer)),
             )
         } else {
             (
@@ -127,6 +147,7 @@ pub(crate) fn update_node_single(
                 false,
                 false,
                 skia_safe::Rect::default(),
+                None,
             )
         }
     });
@@ -269,6 +290,7 @@ pub(crate) fn update_node_single(
         return NodeUpdateResult {
             damage: skia_safe::Rect::default(),
             propagate_to_children: parent_changed,
+            changed_in_parent: false,
         };
     }
     let changed_filters = prev_has_filters != new_has_filters;
@@ -411,9 +433,28 @@ pub(crate) fn update_node_single(
     }
 
     let propagate_to_children = parent_changed || geometry_changed_self || opacity_changed;
+    // A container that draws nothing itself reports no damage when it moves,
+    // and its children are only carried along: the change is still its own.
+    let moved_in_parent = engine.scene.with_arena(|arena| {
+        arena
+            .get(node_id)
+            .map(|node| placement_in_parent(&node.get().render_layer))
+            != prev_local
+    });
+    let changed_in_parent = if moved_in_parent {
+        has_visible_drawables
+    } else {
+        !total_damage.is_empty()
+            && (!parent_changed
+                || repainted
+                || visibility_changed
+                || changed_filters
+                || opacity_changed)
+    };
     NodeUpdateResult {
         damage: total_damage,
         propagate_to_children,
+        changed_in_parent,
     }
 }
 

@@ -1397,8 +1397,8 @@ impl Engine {
                         parent_render_layer.as_ref(),
                         parent_changed,
                     );
-                    if !result.damage.is_empty() {
-                        self.mark_image_cached_ancestors_for_repaint(*node_id);
+                    if result.changed_in_parent || !result.damage.is_empty() {
+                        self.mark_ancestors(*node_id, result.changed_in_parent);
                     }
 
                     (*node_id, result)
@@ -1831,7 +1831,13 @@ impl Engine {
         });
     }
 
-    fn mark_image_cached_ancestors_for_repaint(&self, node_id: indextree::NodeId) {
+    /// Tell everything above a changed node about it: ancestors to revisit their
+    /// layout and bounds, image caches and mirrors to repaint.
+    ///
+    /// `repaint` is false for a node that an ancestor only carried along: the
+    /// ancestors are still revisited, so layout and bounds settle, but their
+    /// image caches and mirrors hold the right pixels already.
+    fn mark_ancestors(&self, node_id: indextree::NodeId, repaint: bool) {
         self.scene.with_arena_mut(|arena| {
             // Mirrors of any ancestor have to repaint too: a follower
             // (`Layer::as_content()` + `add_follower_node`) replays its
@@ -1853,7 +1859,7 @@ impl Engine {
                 // nothing.
                 if let Some(ancestor_node) = arena.get(ancestor_id) {
                     let scene_node = ancestor_node.get();
-                    if !scene_node.followers.is_empty() {
+                    if repaint && !scene_node.followers.is_empty() {
                         followers.extend(scene_node.followers.iter().copied());
                     }
                 }
@@ -1866,7 +1872,7 @@ impl Engine {
                     // ancestor of any moving layer re-run its content closure
                     // and re-record its picture on every frame of the motion.
                     ancestor.set_needs_layout(true);
-                    if ancestor.is_image_cached() {
+                    if repaint && ancestor.is_image_cached() {
                         // An image-cached ancestor composites the descendant into
                         // its offscreen surface, so its pixels DID change.
                         ancestor.increase_frame();
