@@ -37,6 +37,11 @@ thread_local! {
     static RENDERING_LAYERS: RefCell<HashSet<NodeRef>> = RefCell::new(HashSet::new());
 }
 
+/// Whether this thread is drawing a mirror's copy of another layer.
+pub(crate) fn drawing_a_mirror() -> bool {
+    RENDERING_LAYERS.with(|set| !set.borrow().is_empty())
+}
+
 #[allow(private_interfaces)]
 #[repr(C)]
 #[derive(Clone)]
@@ -788,6 +793,31 @@ impl Layer {
                 let id: usize = self.id.into();
                 let node = arena.get_mut(&id).unwrap();
                 node.draw_cache = None;
+            });
+        }
+    }
+
+    /// Whether what the content closure draws is recorded once and replayed
+    /// (the default), or drawn into the target itself on every frame.
+    ///
+    /// A recording has no GPU surface behind it, so an `image_cached` layer
+    /// in a mirrored subtree cannot use its image there: it is recorded as
+    /// the drawing it was meant to save, and drawn again at every replay.
+    /// Turning the recording off for a mirror ([`Layer::as_content`]) lets
+    /// those images be used, at the cost of walking the subtree every frame.
+    /// The layer must not be picture cached either, which records it whole.
+    pub fn set_content_cached(&self, content_cached: bool) {
+        self.engine.scene.with_arena_mut(|arena| {
+            if let Some(node) = arena.get_mut(self.id.0).filter(|n| !n.is_removed()) {
+                node.get_mut().content_cached = content_cached;
+            }
+        });
+        if !content_cached {
+            self.engine.scene.with_renderable_arena_mut(|arena| {
+                let id: usize = self.id.into();
+                if let Some(node) = arena.get_mut(&id) {
+                    node.content_cache = None;
+                }
             });
         }
     }

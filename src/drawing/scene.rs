@@ -1189,10 +1189,15 @@ pub(crate) fn paint_node(
         // last time instead of blurring again. The engine bumps
         // `backdrop_generation` whenever damage lands beneath the shape, which
         // is part of the key. Not inside a fade group or an offscreen cache,
-        // whose pixels are not on the surface a snapshot would read.
-        let blur_cache_key = (!backdrop_preblurred && !blur_fade_group && !offscreen)
-            .then(|| BlurCacheKey::new(canvas, render_layer, external_backdrop))
-            .flatten();
+        // whose pixels are not on the surface a snapshot would read. Nor in a
+        // mirror's copy: the generation counts damage beneath the layer where
+        // it really is, and says nothing of what lies beneath the copy.
+        let blur_cache_key = (!backdrop_preblurred
+            && !blur_fade_group
+            && !offscreen
+            && !crate::layers::layer::drawing_a_mirror())
+        .then(|| BlurCacheKey::new(canvas, render_layer, external_backdrop))
+        .flatten();
         let cached = blur_cache_key
             .as_ref()
             .and_then(|key| blur_cache_get(node_ref, key));

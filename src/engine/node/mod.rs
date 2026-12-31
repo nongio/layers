@@ -82,6 +82,9 @@ pub struct SceneNode {
     pub(crate) hidden: bool,
     pub(crate) image_cached: bool,
     pub(crate) picture_cached: bool,
+    /// Whether what the content closure draws is recorded and replayed. When
+    /// not, the closure draws into the target itself, on every frame.
+    pub(crate) content_cached: bool,
     pub(crate) is_deleted: bool,
     pub(crate) followers: HashSet<NodeRef>,
     /// The node this layer is following (for replicate_node)
@@ -120,6 +123,7 @@ impl Default for SceneNode {
             hidden: false,
             image_cached: false,
             picture_cached: true,
+            content_cached: true,
             is_deleted: false,
             _debug_info: None,
             frame_number: 0,
@@ -439,7 +443,8 @@ pub fn do_repaint(
             let caller = draw_func.0.as_ref();
             let content_damage = caller(canvas, size.width, size.height);
             damage.join(content_damage);
-            new_renderable.content_cache = recorder.finish_recording_as_picture(None);
+            let recorded = recorder.finish_recording_as_picture(None);
+            new_renderable.content_cache = recorded.filter(|_| scene_node.content_cached);
             // If the draw cache already exists (layer was previously painted)
             // and the draw closure returned a damage rect, only that content
             // region changed — no need to report the full layer bounds.
