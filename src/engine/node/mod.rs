@@ -85,6 +85,9 @@ pub struct SceneNode {
     /// Whether what the content closure draws is recorded and replayed. When
     /// not, the closure draws into the target itself, on every frame.
     pub(crate) content_cached: bool,
+    /// How far inside the layer's box its cached image starts being empty:
+    /// see [`crate::prelude::Layer::set_image_hollow`].
+    pub(crate) image_hollow: Option<f32>,
     pub(crate) is_deleted: bool,
     pub(crate) followers: HashSet<NodeRef>,
     /// The node this layer is following (for replicate_node)
@@ -124,6 +127,7 @@ impl Default for SceneNode {
             image_cached: false,
             picture_cached: true,
             content_cached: true,
+            image_hollow: None,
             is_deleted: false,
             _debug_info: None,
             frame_number: 0,

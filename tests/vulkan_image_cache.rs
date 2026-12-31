@@ -25,6 +25,10 @@ use layers::{
     types::{Color, Size},
 };
 
+/// The cached surfaces are one global table keyed by node id, and the tests
+/// here each have an engine whose ids start over.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 const W: i32 = 64;
 const H: i32 = 64;
 
@@ -126,17 +130,17 @@ fn max_diff(a: &[u8], b: &[u8]) -> u8 {
 
 /// A headless Vulkan device with a Skia context and one colour image.
 struct Vulkan {
+    /// Unloads the Vulkan library when dropped.
     _entry: ash::Entry,
-    instance: ash::Instance,
-    device: ash::Device,
     queue_family: u32,
     image: vk::Image,
-    memory: vk::DeviceMemory,
     context: DirectContext,
 }
 
 impl Vulkan {
-    fn new() -> Option<Self> {
+    /// Never torn down: surfaces cached by lay-rs outlive a test, and Skia
+    /// frees them on the device they were made on.
+    fn new() -> Option<&'static mut Self> {
         // SAFETY: loading the system Vulkan loader.
         let entry = unsafe { ash::Entry::load() }.ok()?;
         let api_version = vk::API_VERSION_1_1;
@@ -148,7 +152,7 @@ impl Vulkan {
         let instance = unsafe { entry.create_instance(&create, None) }.ok()?;
 
         match Self::with_instance(entry, instance.clone(), api_version) {
-            Some(vulkan) => Some(vulkan),
+            Some(vulkan) => Some(Box::leak(Box::new(vulkan))),
             None => {
                 // SAFETY: nothing created from the instance is alive.
                 unsafe { instance.destroy_instance(None) };
@@ -243,11 +247,8 @@ impl Vulkan {
 
         Some(Self {
             _entry: entry,
-            instance,
-            device,
             queue_family,
             image,
-            memory,
             context,
         })
     }
@@ -330,29 +331,13 @@ impl Vulkan {
     }
 }
 
-impl Drop for Vulkan {
-    fn drop(&mut self) {
-        // Surfaces cached by lay-rs outlive this test's device; abandoning the
-        // context makes Skia release them without touching Vulkan.
-        self.context.flush_submit_and_sync_cpu();
-        self.context.abandon();
-        // SAFETY: the GPU is idle and Skia makes no further Vulkan calls.
-        unsafe {
-            let _ = self.device.device_wait_idle();
-            self.device.destroy_image(self.image, None);
-            self.device.free_memory(self.memory, None);
-            self.device.destroy_device(None);
-            self.instance.destroy_instance(None);
-        }
-    }
-}
-
 /// An `image_cache`d layer drawn into a wrapped `VkImage` allocates its cache
 /// surface on the Vulkan context and composites to the same pixels as the
 /// raster path; a GPU subtree buffer matches too.
 #[test]
 fn image_cache_renders_into_wrapped_vk_image() {
-    let Some(mut vulkan) = Vulkan::new() else {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(vulkan) = Vulkan::new() else {
         eprintln!("no Vulkan device available; skipping Vulkan image-cache test");
         return;
     };
@@ -426,4 +411,92 @@ fn image_cache_renders_into_wrapped_vk_image() {
 
     drop(surface);
     drop(renderer);
+}
+
+/// `set_image_hollow` leaves the middle of a cached image out and changes no
+/// pixel around it, drawn pixel for pixel or scaled and off the grid.
+#[test]
+fn a_hollow_image_is_drawn_without_its_middle() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(vulkan) = Vulkan::new() else {
+        eprintln!("no Vulkan device available; skipping Vulkan image-cache test");
+        return;
+    };
+
+    // A box of 40 with a soft frame painted around it, by a child that
+    // reaches 10 outside, as a window's shadow does.
+    let engine = Engine::create(W as f32, H as f32);
+    let root = engine.new_layer();
+    engine.add_layer(&root).unwrap();
+    root.set_layout_style(absolute());
+    root.set_size(Size::points(W as f32, H as f32), None);
+    let shadow = engine.new_layer();
+    engine.append_layer(&shadow, Some(root.id)).unwrap();
+    shadow.set_layout_style(absolute());
+    shadow.set_position((12.0, 12.0), None);
+    shadow.set_size(Size::points(40.0, 40.0), None);
+    shadow.set_image_cached(true);
+    let inner = engine.new_layer();
+    engine.append_layer(&inner, Some(shadow.id)).unwrap();
+    inner.set_layout_style(absolute());
+    inner.set_position((-10.0, -10.0), None);
+    inner.set_size(Size::points(60.0, 60.0), None);
+    let frame = |middle: bool| {
+        move |canvas: &skia::Canvas, w: f32, h: f32| {
+            let all = skia::Rect::from_wh(w, h);
+            let mut paint = skia::Paint::new(skia::Color4f::new(0.1, 0.2, 0.6, 1.0), None);
+            if middle {
+                canvas.draw_rect(skia::Rect::from_xywh(28.0, 28.0, 4.0, 4.0), &paint);
+            }
+            canvas.clip_rect(
+                all.with_inset((10.0, 10.0)),
+                skia::ClipOp::Difference,
+                false,
+            );
+            paint.set_mask_filter(skia::MaskFilter::blur(skia::BlurStyle::Normal, 3.0, false));
+            canvas.draw_rect(all.with_inset((10.0, 10.0)), &paint);
+            all
+        }
+    };
+    inner.set_draw_content(frame(false));
+
+    // SAFETY: the image is live, owned by `vulkan`, and outlives the renderer.
+    let renderer = unsafe {
+        SkiaVkRenderer::new(
+            &vulkan.context,
+            &vulkan.target(),
+            skia::ColorType::RGBA8888,
+            None,
+        )
+    }
+    .expect("wrap VkImage as a render target");
+    let mut surface = renderer.surface();
+    let mut draw = |hollow: Option<f32>, scale: f32, x: f32| {
+        shadow.set_image_hollow(hollow);
+        shadow.set_position((x, x), None);
+        shadow.set_scale((scale, scale), None);
+        engine.update(0.016);
+        render_into(&engine, root.id, &mut surface);
+        vulkan.context.flush_and_submit();
+        surface_bytes(&mut surface)
+    };
+
+    for (scale, x) in [(1.0, 12.0), (1.0, 12.4), (0.6, 12.0), (0.37, 20.3)] {
+        let whole = draw(None, scale, x);
+        assert!(whole.iter().any(|v| *v > 20), "something is drawn");
+        let hollow = draw(Some(4.0), scale, x);
+        assert_eq!(max_diff(&whole, &hollow), 0, "scale {scale} at {x}");
+    }
+
+    // What the image does hold in its middle is indeed left out.
+    inner.set_draw_content(frame(true));
+    let middle = (((H / 2) * W + W / 2) * 4 + 3) as usize;
+    assert_eq!(draw(None, 1.0, 12.0)[middle], 255);
+    assert_eq!(draw(Some(4.0), 1.0, 12.0)[middle], 0);
+
+    drop(surface);
+    drop(renderer);
+    // Leaves the table as it was: the other test counts what is in it.
+    shadow.remove();
+    engine.update(0.016);
 }

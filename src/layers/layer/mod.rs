@@ -797,6 +797,21 @@ impl Layer {
         }
     }
 
+    /// Says that the image of an `image_cached` layer is empty in the middle,
+    /// from `inset` inside the layer's box, so that part of it is not drawn.
+    ///
+    /// For a frame around something else, a window's shadow say, whose image
+    /// is large and mostly transparent: blending the transparent part costs
+    /// as much as the rest. Whatever the layer does paint there is lost.
+    /// `None` (the default) draws the whole image.
+    pub fn set_image_hollow(&self, inset: Option<f32>) {
+        self.engine.scene.with_arena_mut(|arena| {
+            if let Some(node) = arena.get_mut(self.id.0).filter(|n| !n.is_removed()) {
+                node.get_mut().image_hollow = inset;
+            }
+        });
+    }
+
     /// Whether what the content closure draws is recorded once and replayed
     /// (the default), or drawn into the target itself on every frame.
     ///

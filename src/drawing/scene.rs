@@ -352,6 +352,33 @@ fn surface_size_for_render_layer(render_layer: &RenderLayer) -> skia_safe::Point
         .with_outset((render_layer.border_width, render_layer.border_width));
     skia_safe::Point::new(bounds.width(), bounds.height())
 }
+/// How a cached image is sampled when drawn at `at`: point sampled where each
+/// of its pixels lands on one of the target's, which gives the same pixels as
+/// any filter would and costs the least, bicubic everywhere else.
+fn image_sampling(canvas: &Canvas, at: (f32, f32)) -> skia::SamplingOptions {
+    let whole = |v: f32| (v - v.round()).abs() < 1e-3;
+    let matrix = canvas.local_to_device_as_3x3();
+    let pixel_for_pixel = matrix.is_translate()
+        && whole(matrix.translate_x() + at.0)
+        && whole(matrix.translate_y() + at.1);
+    if pixel_for_pixel {
+        skia::SamplingOptions::from(skia::FilterMode::Nearest)
+    } else {
+        skia::SamplingOptions::from(skia::CubicResampler::catmull_rom())
+    }
+}
+
+/// `frame` without the `hole` inside it, as the four rectangles around it.
+/// They share their edges, so drawn without antialiasing they leave no seam.
+fn around(frame: &skia::Rect, hole: &skia::Rect) -> [skia::Rect; 4] {
+    [
+        skia::Rect::from_ltrb(frame.left, frame.top, frame.right, hole.top),
+        skia::Rect::from_ltrb(frame.left, hole.top, hole.left, hole.bottom),
+        skia::Rect::from_ltrb(hole.right, hole.top, frame.right, hole.bottom),
+        skia::Rect::from_ltrb(frame.left, hole.bottom, frame.right, frame.bottom),
+    ]
+}
+
 /// Drop the cached surfaces of nodes that have left the scene.
 ///
 /// An `image_cache`d node keeps its raster here, keyed by id, and the entry
@@ -785,12 +812,47 @@ pub fn render_node_tree(
                         render_canvas.restore_to_count(before_backdrop);
                     }
 
-                    render_canvas.draw_image_with_sampling_options(
-                        &image,
-                        (x, y),
-                        skia_safe::SamplingOptions::from(skia_safe::CubicResampler::catmull_rom()),
-                        Some(&paint),
-                    );
+                    let frame = skia::Rect::from_xywh(x, y, width, height);
+                    let sampling = image_sampling(render_canvas, (x, y));
+                    // A filter works on the image as a whole.
+                    let hollow = scene_node
+                        .image_hollow
+                        .filter(|_| paint.image_filter().is_none())
+                        .map(|inset| render_layer.bounds.with_inset((inset, inset)))
+                        .filter(|hollow| !hollow.is_empty() && frame.contains(*hollow));
+                    match hollow {
+                        None => {
+                            render_canvas.draw_image_with_sampling_options(
+                                &image,
+                                (x, y),
+                                sampling,
+                                Some(&paint),
+                            );
+                        }
+                        Some(hollow) => {
+                            // Short of the spare room the surface was made
+                            // with, which is as empty as the middle.
+                            let mut painted = skia::Rect::from_xywh(
+                                x,
+                                y,
+                                surface_size.x.ceil() + 1.0,
+                                surface_size.y.ceil() + 1.0,
+                            );
+                            painted.intersect(frame);
+                            for part in around(&painted, &hollow) {
+                                render_canvas.draw_image_rect_with_sampling_options(
+                                    &image,
+                                    Some((
+                                        &part.with_offset((-x, -y)),
+                                        skia::canvas::SrcRectConstraint::Fast,
+                                    )),
+                                    part,
+                                    sampling,
+                                    &paint,
+                                );
+                            }
+                        }
+                    }
 
                     render_canvas.restore_to_count(restore_point);
                     return;
